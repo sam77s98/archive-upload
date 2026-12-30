@@ -1,0 +1,57 @@
+name: Bulk Transfer to Archive.org
+
+on:
+  workflow_dispatch:
+    inputs:
+      file_urls:
+        description: 'ضع الروابط هنا (افصل بين كل رابط والتاني بمسافة)'
+        required: true
+      ia_page:
+        description: 'اسم الصفحة على الأرشيف'
+        required: true
+        default: 'user531834_files_2026'
+
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: تثبيت الأدوات
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aria2
+          pip install -q internetarchive
+
+      - name: تسجيل الدخول التلقائي بالإيميل والباسورد
+        env:
+          EMAIL: ${{ secrets.IA_EMAIL }}
+          PASS: ${{ secrets.IA_PASS }}
+        run: |
+          python3 -c '
+          import os, configparser, internetarchive.config as ic
+          cfg_data = ic.get_auth_config(os.environ["EMAIL"], os.environ["PASS"])
+          os.makedirs(os.path.expanduser("~/.config/internetarchive"), exist_ok=True)
+          cfg = configparser.ConfigParser()
+          cfg["s3"] = cfg_data["s3"]
+          with open(os.path.expanduser("~/.config/internetarchive/ia.ini"), "w") as f:
+              cfg.write(f)
+          print("✅ تم تسجيل الدخول بنجاح!")
+          '
+
+      - name: تحميل ورفع القائمة بالترتيب وحذف كل ملف بعد رفعه
+        run: |
+          PAGE="${{ github.event.inputs.ia_page }}"
+          for URL in ${{ github.event.inputs.file_urls }}; do
+            FILE_NAME=$(basename "$URL")
+            echo "========================================="
+            echo "⬇️ جاري تحميل: $FILE_NAME"
+            aria2c -x 16 -s 16 -k 5M -o "$FILE_NAME" "$URL"
+            
+            echo "⬆️ جاري رفع: $FILE_NAME إلى الأرشيف..."
+            ia upload "$PAGE" "$FILE_NAME" --no-derive --retries 50
+            
+            rm -f "$FILE_NAME"
+            echo "🗑️ تم حذف $FILE_NAME من السيرفر المؤقت لتفريغ المساحة."
+          done
+          echo "🎉 === اكتملت القائمة بالكامل! ==="
